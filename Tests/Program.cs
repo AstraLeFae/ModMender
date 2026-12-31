@@ -5,7 +5,7 @@ using BCnEncoder.Encoder;
 using BCnEncoder.Shared;
 using ModMender.Core;
 
-// Usage: Tests <samples|edge|library|cycle|packs> <work directory> <samples directory> <mod library> <game sqpack directory> [name part of mods to leave out]
+// Usage: Tests <samples|edge|library|vanilla|cycle|packs> <work directory> <samples directory> <mod library> <game sqpack directory> [name part of mods to leave out]
 // The samples and the library are only read. All changes happen in copies inside of the work directory.
 var failures = 0;
 var work     = Path.Combine(args[1], args[0]);
@@ -19,6 +19,7 @@ switch (args[0])
     case "samples": Samples(); break;
     case "edge":    Edge(); break;
     case "library": Library(); break;
+    case "vanilla": Vanilla(); break;
     case "cycle":   Cycle(); break;
     case "packs":   Packs(); break;
     default:        throw new ArgumentException(args[0]);
@@ -280,6 +281,115 @@ void Packs()
 
             Console.WriteLine($"         {refused} of 12 damaged copies refused");
         }
+    }
+}
+
+// Turn current materials of the game into old ones. After a fix they have to match the game again.
+void Vanilla()
+{
+    string[] glass = ["e0133/material/v0001/mt_c0101e0133_met_b", "e0265/material/v0001/mt_c0101e0265_met_b", "e0493/material/v0001/mt_c0101e0493_met_b", "e5001/material/v0001/mt_c0101e5001_met_b"];
+    foreach (var name in glass)
+    {
+        var current = MtrlDocument.Parse(game.Read($"chara/equipment/{name}.mtrl")!);
+        var old     = MtrlDocument.Parse(current.Write());
+        var hasDye  = (current.TableFlags & 8) != 0;
+        MakeOld(old, hasDye);
+        old.Keys.Clear();
+        old.Constants.Clear();
+        old.ShaderFlags |= 0xC;
+        var (scan, result, _, restored) = Run(name[^8..] + name[..5], old, null);
+        Check(scan is [{ Kind: IssueKind.LegacyMaterial, Fixable: true }] && restored, $"{name[..5]}: old glass is found, fixed and restored");
+        Check(result.Shader == current.Shader && result.Keys.SequenceEqual(current.Keys) && result.AdditionalData.AsSpan().SequenceEqual(current.AdditionalData),
+            $"{name[..5]}: shader, keys and table layout equal the game's");
+        Check((result.ShaderFlags & 0xC) is 0 && result.Constants.Count > 0 && result.DataSet.Length == current.DataSet.Length, $"{name[..5]}: flags are cleared, constants exist, the table has the right size");
+        Check(result.Textures.SequenceEqual(current.Textures) && result.TextureOf(MtrlDocument.IndexSampler) == current.TextureOf(MtrlDocument.IndexSampler),
+            $"{name[..5]}: textures equal the game's");
+        Check(Value(result, 3, 0) == 1.5f && Value(result, 3, 8) == 0.25f && Value(result, 3, 25) == 0.5f && Math.Abs(Value(result, 3, 4) - 0.81f) < 0.001f,
+            $"{name[..5]}: colors are kept, specular is the one of glass");
+        if (hasDye)
+            Check(BinaryPrimitives.ReadUInt32LittleEndian(result.DataSet.AsSpan(MtrlDocument.TableSize + 12)) == (1007u << 16 | 0x5), $"{name[..5]}: dye uses the new templates");
+    }
+
+    var own = MtrlDocument.Parse(game.Read($"chara/equipment/{glass[0]}.mtrl")!);
+    MakeOld(own, false);
+    own.Textures[1] = new MtrlDocument.Texture("chara/test/own_m.tex", 0);
+    Check(Run("own mask", own, "chara/test/own_m.tex").Scan is [{ Fixable: false }], "old glass with its own mask is only reported");
+
+    // An item whose textures were renamed, first with the new shader and then with the old one.
+    const string item = "chara/equipment/e0133/material/v0001/mt_c0101e0133_met_a.mtrl";
+    var modern  = MtrlDocument.Parse(game.Read(item)!);
+    var renamed = MtrlDocument.Parse(modern.Write());
+    Check(modern.Shader is "character.shpk" && modern.Textures.Any(t => t.Path.EndsWith("_norm.tex")), "the sample item uses new names");
+    OldNames(renamed, 0x8000);
+    var run = Run("renamed", renamed, null);
+    Check(run.Scan is [{ Kind: IssueKind.RenamedTexture, Fixable: true }] && run.Restored && run.Result.Write().AsSpan().SequenceEqual(modern.Write()), "renamed textures: the fixed material equals the game's");
+
+    var legacy = MtrlDocument.Parse(modern.Write());
+    MakeOld(legacy, false);
+    OldNames(legacy, 0);
+    run = Run("legacy", legacy, null);
+    Check(run.Scan is [{ Kind: IssueKind.LegacyMaterial, Fixable: true }] && run.Result.TextureOf(MtrlDocument.NormalSampler) == modern.TextureOf(MtrlDocument.NormalSampler)
+     && run.Result.TextureOf(MtrlDocument.IndexSampler) == modern.TextureOf(MtrlDocument.IndexSampler), "old material: normal and index use the new names");
+    Check(run.Result.TextureOf(MtrlDocument.MaskSampler)!.EndsWith("_m.tex") && run.After is [{ Kind: IssueKind.RenamedTexture, Fixable: false }], "old material: a mask for the new shaders is reported, not used");
+
+    // Nothing of the game itself may be reported, no matter which shader it uses.
+    int checkedCount = 0, reported = 0;
+    for (var e = 1; e < 900; e += 4)
+        foreach (var slot in new[] { "met", "top", "glv", "dwn", "sho" })
+        {
+            if (game.Read($"chara/equipment/e{e:D4}/material/v0001/mt_c0101e{e:D4}_{slot}_a.mtrl") is not { } data)
+                continue;
+            ++checkedCount;
+            var dir = Path.Combine(work, "current");
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, "a.mtrl"), data);
+            File.WriteAllText(Path.Combine(dir, "meta.json"), """{"FileVersion":4,"DefaultData":{"Files":{"chara/a.mtrl":"a.mtrl"}}}""");
+            foreach (var issue in ModScanner.Scan(dir, game).Issues)
+            {
+                ++reported;
+                Console.WriteLine($"       e{e:D4} {slot}: {issue.Detail}");
+            }
+        }
+    Check(checkedCount > 300 && reported is 0, $"{checkedCount} unmodified materials of the game, {reported} reported");
+    return;
+
+    void MakeOld(MtrlDocument m, bool dye)
+    {
+        m.DataSet = new byte[MtrlDocument.LegacyTableSize + (dye ? MtrlDocument.LegacyDyeSize : 0)];
+        for (var row = 0; row < 16; ++row)
+            foreach (var (at, value) in new[] { (0, 1.5f), (3, 0.7f), (4, 0.3f), (7, 11f), (8, 0.25f), (11, 0.5f), (12, 16f), (15, 16f) })
+                BinaryPrimitives.WriteHalfLittleEndian(m.DataSet.AsSpan(row * 32 + at * 2), (System.Half)value);
+        for (var row = 0; dye && row < 16; ++row)
+            BinaryPrimitives.WriteUInt16LittleEndian(m.DataSet.AsSpan(MtrlDocument.LegacyTableSize + row * 2), 7 << 5 | 0x5);
+        m.AdditionalData = [(byte)(dye ? 0xC : 0x4), 0, 0, 0];
+        var index = m.Samplers.First(s => s.Id == MtrlDocument.IndexSampler);
+        Check(index.Texture == m.Textures.Count - 1, "       the index texture is the last one");
+        m.Samplers.Remove(index);
+        m.Textures.RemoveAt(index.Texture);
+    }
+
+    static void OldNames(MtrlDocument m, ushort flags)
+        => m.Textures = m.Textures.Select(t => new MtrlDocument.Texture(t.Path.Replace("_norm.tex", "_n.tex").Replace("_mask.tex", "_m.tex").Replace("_base.tex", "_d.tex"), flags)).ToList();
+
+    static float Value(MtrlDocument m, int row, int at)
+        => (float)BinaryPrimitives.ReadHalfLittleEndian(m.DataSet.AsSpan(row * 64 + at * 2));
+
+    (IReadOnlyList<Issue> Scan, MtrlDocument Result, IReadOnlyList<Issue> After, bool Restored) Run(string name, MtrlDocument m, string? texture)
+    {
+        var dir     = Path.Combine(work, "mods", name.Replace('/', '_'));
+        var backups = Path.Combine(work, "backups");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "a.mtrl"), m.Write());
+        var extra = texture is null ? string.Empty : $",\"{texture}\":\"t.tex\"";
+        File.WriteAllBytes(Path.Combine(dir, "t.tex"), Texture(0x1450, 4, 4, new byte[64]));
+        File.WriteAllText(Path.Combine(dir, "meta.json"), """{"FileVersion":4,"DefaultData":{"Files":{"chara/a.mtrl":"a.mtrl"EXTRA}}}""".Replace("EXTRA", extra));
+        var before = Snapshot(dir);
+        var scan   = ModScanner.Scan(dir, game).Issues;
+        var fix    = ModFixer.Fix(dir, backups, game);
+        var result = MtrlDocument.Parse(File.ReadAllBytes(Path.Combine(dir, "a.mtrl")));
+        var after  = ModScanner.Scan(dir, game).Issues;
+        var ok     = fix.Changed && ModFixer.Restore(dir, backups).Skipped.Count is 0 && Same(before, Snapshot(dir));
+        return (scan, result, after, ok);
     }
 }
 

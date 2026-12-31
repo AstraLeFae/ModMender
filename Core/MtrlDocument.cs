@@ -10,6 +10,7 @@ public sealed class MtrlDocument
     public const uint NormalSampler   = 0x0C5EC1F1;
     public const uint IndexSampler    = 0x565F8FD8;
     public const uint SpecularSampler = 0x2B99E025;
+    public const uint MaskSampler     = 0x8A4E82B6;
 
     public const int LegacyTableSize = 16 * 32;
     public const int LegacyDyeSize   = 16 * 2;
@@ -193,7 +194,8 @@ public sealed class MtrlDocument
     }
 
     /// <summary> Convert a 16 row color table (and dye table) to the 32 row layout. The rows keep their positions. </summary>
-    public void UpgradeTable()
+    /// <param name="glass"> Glass uses the other layout of the new table, in which gloss and specular strength do not exist. </param>
+    public void UpgradeTable(bool glass = false)
     {
         if (!HasLegacyTable)
             return;
@@ -201,7 +203,7 @@ public sealed class MtrlDocument
         var hasDye = (TableFlags & HasDyeFlag) != 0 && DataSet.Length >= LegacyTableSize + LegacyDyeSize;
         var ret    = new byte[TableSize + (hasDye ? DyeSize : 0)];
         for (var row = 0; row < 32; ++row)
-            WriteDefaultRow(ret.AsSpan(row * 64, 64));
+            WriteDefaultRow(ret.AsSpan(row * 64, 64), glass);
 
         for (var row = 0; row < 16; ++row)
         {
@@ -210,11 +212,15 @@ public sealed class MtrlDocument
             Half(from, 0, to, 0);   // Diffuse
             Half(from, 1, to, 1);
             Half(from, 2, to, 2);
-            Half(from, 7, to, 3);   // Gloss
-            Half(from, 4, to, 4);   // Specular
-            Half(from, 5, to, 5);
-            Half(from, 6, to, 6);
-            Half(from, 3, to, 7);   // Specular strength
+            if (!glass)
+            {
+                Half(from, 7, to, 3); // Gloss
+                Half(from, 4, to, 4); // Specular
+                Half(from, 5, to, 5);
+                Half(from, 6, to, 6);
+                Half(from, 3, to, 7); // Specular strength
+            }
+
             Half(from, 8, to, 8);   // Emissive
             Half(from, 9, to, 9);
             Half(from, 10, to, 10);
@@ -229,7 +235,8 @@ public sealed class MtrlDocument
             for (var row = 0; row < 16; ++row)
             {
                 var old = BinaryPrimitives.ReadUInt16LittleEndian(DataSet.AsSpan(LegacyTableSize + 2 * row));
-                var now = ((uint)(old >> 5) << 16) | (uint)(old & 0x1F);
+                // The dye templates of the new shaders start at 1000.
+                var now = ((uint)((old >> 5) + (glass ? 1000 : 0)) << 16) | (uint)(old & 0x1F);
                 BinaryPrimitives.WriteUInt32LittleEndian(ret.AsSpan(TableSize + 4 * row), now);
             }
 
@@ -243,12 +250,18 @@ public sealed class MtrlDocument
             => from.Slice(2 * f, 2).CopyTo(to[(2 * t)..]);
     }
 
-    private static void WriteDefaultRow(Span<byte> row)
+    private static void WriteDefaultRow(Span<byte> row, bool glass)
     {
-        ReadOnlySpan<(int Index, float Value)> values =
-        [
-            (0, 1), (1, 1), (2, 1), (3, 20), (4, 1), (5, 1), (6, 1), (7, 1), (25, 0.5f / 64), (26, 1), (28, 16), (31, 16),
-        ];
+        ReadOnlySpan<(int Index, float Value)> values = glass
+            ?
+            [
+                (0, 1), (1, 1), (2, 1), (3, 1), (4, 0.8100586f), (5, 0.8100586f), (6, 0.8100586f), (11, 1), (12, 1), (14, 2.5f), (16, 0.5f), (21, 1),
+                (26, 1), (27, 5), (28, 16), (31, 16),
+            ]
+            :
+            [
+                (0, 1), (1, 1), (2, 1), (3, 20), (4, 1), (5, 1), (6, 1), (7, 1), (25, 0.5f / 64), (26, 1), (28, 16), (31, 16),
+            ];
         row.Clear();
         foreach (var (index, value) in values)
             BinaryPrimitives.WriteHalfLittleEndian(row[(2 * index)..], (Half)value);

@@ -8,6 +8,9 @@ public enum IssueKind
     /// <summary> The table was converted already, but there is no index texture to select its rows. </summary>
     MissingIndex,
 
+    /// <summary> The material asks for a texture of the game that has another name now. </summary>
+    RenamedTexture,
+
     /// <summary> Old hair or skin materials. They need new textures too, so they are only reported. </summary>
     LegacyHuman,
 
@@ -144,8 +147,26 @@ public static class ModScanner
             case "characterlegacy.shpk" when mtrl.HasTable && mtrl.TextureOf(MtrlDocument.IndexSampler) is null:
                 problem = IndexPlan.Create(mod, mtrl, game).Problem;
                 return new Issue(IssueKind.MissingIndex, file, problem ?? "Has no index texture to select its color table rows.", problem is null);
-            default: return null;
+            case GlassMaterial.Shader when mtrl.HasLegacyTable:
+                problem = GlassMaterial.Problem(mod, mtrl, game) ?? IndexPlan.Create(mod, mtrl, game).Problem;
+                return new Issue(IssueKind.LegacyMaterial, file, problem ?? "Glass with the color table layout from before Dawntrail.", problem is null);
+            default: return CheckTextures(mod, file, mtrl, game);
         }
+    }
+
+    // Hair and skin are left out, their textures changed too much to be swapped.
+    private static Issue? CheckTextures(ModFiles mod, string file, MtrlDocument mtrl, IGameFiles game)
+    {
+        if (!mtrl.Shader.StartsWith("character", StringComparison.Ordinal))
+            return null;
+
+        var results = mtrl.Textures.Select(t => (t.Path, Result: TexturePaths.Resolve(mod, game, mtrl, mtrl.Shader, t.Path))).ToArray();
+        if (results.FirstOrDefault(r => r.Result.Changed) is { Result.Changed: true } renamed)
+            return new Issue(IssueKind.RenamedTexture, file, $"Uses {renamed.Path}, which is called {renamed.Result.Path} now.", true);
+
+        return results.Select(r => r.Result.Problem).FirstOrDefault(p => p is not null) is { } problem
+            ? new Issue(IssueKind.RenamedTexture, file, problem, false)
+            : null;
     }
 }
 
@@ -160,9 +181,9 @@ internal sealed record IndexPlan(string? IndexPath, IReadOnlyList<ModFiles.Redir
         if (mtrl.TextureOf(MtrlDocument.NormalSampler) is not { } normal)
             return new IndexPlan(null, [], "The material has no normal map, so its color rows are unknown.");
 
-        normal = ResolveDx11(mod, mtrl, normal);
-        var index = normal.EndsWith("_n.tex", StringComparison.OrdinalIgnoreCase)
-            ? normal[..^6] + "_id.tex"
+        normal = TexturePaths.Resolve(mod, game, mtrl, mtrl.Shader, normal).Path;
+        var index = normal.EndsWith("_n.tex", StringComparison.OrdinalIgnoreCase)    ? normal[..^6] + "_id.tex"
+            : normal.EndsWith("_norm.tex", StringComparison.OrdinalIgnoreCase) ? normal[..^9] + "_id.tex"
             : (normal.EndsWith(".tex", StringComparison.OrdinalIgnoreCase) ? normal[..^4] : normal) + "_id.tex";
 
         var normals = mod.Redirects.Where(r => Same(r.GamePath, normal)).ToArray();

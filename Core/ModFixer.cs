@@ -60,10 +60,18 @@ public static class ModFixer
             }
 
             var mtrl = MtrlDocument.Parse(File.ReadAllBytes(mod.FullPath(issue.File)));
+            if (issue.Kind is IssueKind.RenamedTexture)
+            {
+                UpdateTextures(mod, mtrl, game);
+                output[issue.File] = mtrl.Write();
+                ++materials;
+                continue;
+            }
+
             var plan = IndexPlan.Create(mod, mtrl, game);
             foreach (var normal in plan.Normals)
                 textures += AddIndexTexture(mod, normal, plan.IndexPath!, output);
-            Upgrade(mod, mtrl, plan.IndexPath!);
+            Upgrade(mod, mtrl, plan.IndexPath!, game);
             output[issue.File] = mtrl.Write();
             ++materials;
         }
@@ -141,20 +149,25 @@ public static class ModFixer
         return new RestoreReport(restored, skipped);
     }
 
-    private static void Upgrade(ModFiles mod, MtrlDocument mtrl, string indexPath)
+    private static void Upgrade(ModFiles mod, MtrlDocument mtrl, string indexPath, IGameFiles game)
     {
-        mtrl.UpgradeTable();
-        mtrl.Shader = "characterlegacy.shpk";
+        var glass = mtrl.Shader is GlassMaterial.Shader;
+        mtrl.UpgradeTable(glass);
+        if (!glass)
+            mtrl.Shader = "characterlegacy.shpk";
 
-        for (var i = 0; i < mtrl.Textures.Count; ++i)
-            if ((mtrl.Textures[i].Flags & 0x8000) != 0)
-                mtrl.Textures[i] = new MtrlDocument.Texture(IndexPlan.ResolveDx11(mod, mtrl, mtrl.Textures[i].Path),
-                    (ushort)(mtrl.Textures[i].Flags & ~0x8000));
+        UpdateTextures(mod, mtrl, game);
 
         if (mtrl.TextureOf(MtrlDocument.IndexSampler) is null)
         {
             mtrl.Samplers.Add(new MtrlDocument.Sampler(MtrlDocument.IndexSampler, 0x000F8000, checked((byte)mtrl.Textures.Count)));
             mtrl.Textures.Add(new MtrlDocument.Texture(indexPath, 0));
+        }
+
+        if (glass)
+        {
+            GlassMaterial.CopySettings(mtrl, game);
+            return;
         }
 
         // The constants that updated game materials no longer have, and those they have instead.
@@ -175,6 +188,11 @@ public static class ModFixer
                 mtrl.Constants.Add(new MtrlDocument.Constant(id, value));
         }
     }
+
+    // Old materials could also ask for a separate DirectX 11 texture, which is the only kind left.
+    private static void UpdateTextures(ModFiles mod, MtrlDocument mtrl, IGameFiles game)
+        => mtrl.Textures = mtrl.Textures.Select(t => new MtrlDocument.Texture(TexturePaths.Resolve(mod, game, mtrl, mtrl.Shader, t.Path).Path,
+            (ushort)(t.Flags & ~0x8000))).ToList();
 
     private static int AddIndexTexture(ModFiles mod, ModFiles.Redirect normal, string indexPath, Dictionary<string, byte[]> output)
     {
