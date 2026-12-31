@@ -1,0 +1,12 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+    <PropertyGroup>
+        <Version>0.1.0.0</Version>
+        <Nullable>enable</Nullable>
+        <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    </PropertyGroup>
+    <ItemGroup>
+        <Compile Include="Core\**\*.cs;Plugin\**\*.cs" />
+        <Reference Include="BCnEncoder" HintPath="$(DalamudLibPath)BCnEncoder.dll" Private="true" />
+        <Reference Include="CommunityToolkit.HighPerformance" HintPath="$(DalamudLibPath)CommunityToolkit.HighPerformance.dll" Private="true" />
+    </ItemGroup>
+</Project>

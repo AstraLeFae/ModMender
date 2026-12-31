@@ -1,0 +1,11 @@
+{
+  "Author": "ModMender contributors",
+  "Name": "Mod Mender",
+  "InternalName": "ModMender",
+  "AssemblyVersion": "0.1.0.0",
+  "Punchline": "Fixes gear and weapon mods from before Dawntrail.",
+  "Description": "Finds old materials and animation packs in your Penumbra mods, converts gear materials to the Dawntrail format, adds missing shared animations, and can restore the originals.",
+  "ApplicableVersion": "any",
+  "DalamudApiLevel": 15,
+  "Tags": [ "modding", "penumbra" ]
+}
