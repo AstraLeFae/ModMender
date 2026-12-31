@@ -11,9 +11,9 @@ A Dalamud plugin prototype that finds Penumbra mods with gear and weapon materia
 * Updates texture paths that the game renamed (`_n` to `_norm`, `_d` to `_base`, and `_m` to `_mask` for the new shaders), if the mod does not contain the texture itself. The new masks do not work with `characterlegacy.shpk`, so this case is only reported.
 * Backs up each changed file and restores it byte for byte. Files that changed after the fix are never overwritten.
 
-Old hair and skin materials are reported, but not converted yet. Mods can contain an old copy of the shared animation pack (`resident/action.pap`) that lacks animations the game added later. The missing ones are copied from the game files, and the existing bytes of the mod's animation data are kept, except for the lists in the container. The result is read again and compared before it is written. Packs that lack at least half are not reported, because the author most likely left them out on purpose.
+Old hair and skin materials are reported, but not converted yet.
 
-Mods that are disabled for the player's collection are marked, and can be hidden. `Fix all` only touches the materials of the mods that are shown. Animations are fixed one mod at a time.
+Mods that are disabled for the player's collection are marked, and can be hidden. `Fix all` only touches the materials of the mods that are shown.
 
 ## Integration with Penumbra
 
@@ -36,7 +36,7 @@ Only the public IPC is used: a line in the panel of each affected mod (`PostEnab
 
 ## Status
 
-This is a prototype. Material and animation fixes were tested on copies of real mods, and a few of them in the game. The code and the documentation were written by an AI assistant (Claude). The idea, the direction and the tests in the game came from a player who is not a programmer.
+This is a prototype. The fixes for gear and weapon materials were tested on copies of real mods, and a few of them in the game. The code and the documentation were written by an AI assistant (Claude). The idea, the direction and the tests in the game came from a player who is not a programmer.
 
 The `main` branch only repairs materials. The `animations` branch also completes old copies of the shared animation pack.
 

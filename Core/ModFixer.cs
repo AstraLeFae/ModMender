@@ -7,7 +7,7 @@ public sealed record BackupEntry(string File, string Hash, bool Created);
 
 public sealed record BackupManifest(string ModDirectory, DateTime Time, List<BackupEntry> Entries);
 
-public sealed record FixReport(int Materials, int IndexTextures, int Animations, string? Backup, IReadOnlyList<string> Skipped)
+public sealed record FixReport(int Materials, int IndexTextures, string? Backup, IReadOnlyList<string> Skipped)
 {
     public bool Changed
         => Backup is not null;
@@ -15,7 +15,7 @@ public sealed record FixReport(int Materials, int IndexTextures, int Animations,
 
 public sealed record RestoreReport(int Restored, IReadOnlyList<string> Skipped);
 
-/// <summary> Converts the materials of a mod to Dawntrail, completes old animation packs, and can take that back. </summary>
+/// <summary> Converts the materials of a mod to Dawntrail and can take that back. </summary>
 public static class ModFixer
 {
     private const string ManifestName = "manifest.json";
@@ -26,13 +26,12 @@ public static class ModFixer
     /// <param name="modDirectory"> The full path of the mod. </param>
     /// <param name="backupRoot"> A directory outside of the mod. Each mod keeps its backups in a directory of its own there. </param>
     /// <param name="game"> Access to unmodified game files. </param>
-    /// <param name="withAnimations"> Whether to complete old animation packs, too. </param>
-    public static FixReport Fix(string modDirectory, string backupRoot, IGameFiles game, bool withAnimations = true)
+    public static FixReport Fix(string modDirectory, string backupRoot, IGameFiles game)
     {
         var mod     = new ModFiles(modDirectory);
         var skipped = new List<string>();
         var output  = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-        int materials = 0, textures = 0, animations = 0;
+        int materials = 0, textures = 0;
 
         // Everything is prepared in memory first, so that an error leaves the mod as it is.
         foreach (var issue in ModScanner.Scan(modDirectory, game).Issues)
@@ -40,22 +39,6 @@ public static class ModFixer
             if (!issue.Fixable)
             {
                 skipped.Add($"{issue.File}: {issue.Detail}");
-                continue;
-            }
-
-            if (issue.Kind is IssueKind.OldAnimations)
-            {
-                if (!withAnimations)
-                {
-                    skipped.Add($"{issue.File}: Animations are only fixed one mod at a time.");
-                    continue;
-                }
-
-                var gamePath = ModScanner.SharedPacks(mod, game).First(p => IndexPlan.Same(p.Key, issue.File)).Single();
-                var original = game.Read(gamePath) ?? throw new FileNotFoundException($"The game has no {gamePath}.");
-                var (data, added) = AnimationMerge.AddMissing(File.ReadAllBytes(mod.FullPath(issue.File)), original);
-                output[issue.File] =  data;
-                animations         += added.Count;
                 continue;
             }
 
@@ -77,7 +60,7 @@ public static class ModFixer
         }
 
         if (output.Count is 0)
-            return new FixReport(0, 0, 0, null, skipped);
+            return new FixReport(0, 0, null, skipped);
 
         foreach (var doc in mod.Documents.Where(d => d.Changed))
             output[Path.GetRelativePath(mod.Root, doc.Path)] = doc.Serialize();
@@ -98,7 +81,7 @@ public static class ModFixer
             throw;
         }
 
-        return new FixReport(materials, textures, animations, backup, skipped);
+        return new FixReport(materials, textures, backup, skipped);
     }
 
     /// <summary> The backups of a mod, newest first. </summary>

@@ -48,19 +48,19 @@ public sealed class MainWindow : Window
 
     private void DrawHeader(IReadOnlyList<MenderService.Entry> visible)
     {
-        ImGui.TextWrapped("Finds gear and weapon mods from before Dawntrail and converts them. Old copies of the shared animations get the ones they lack. Old hair and skin is only listed. The original files are kept, so every fix can be undone.");
+        ImGui.TextWrapped("Finds gear and weapon mods from before Dawntrail and converts them. Old hair and skin is only listed. The original files are kept, so every fix can be undone.");
         ImGui.BeginDisabled(_service.Busy);
         if (ImGui.Button("Scan all mods"))
             _service.ScanAll();
 
-        var fixable = visible.Where(e => e.Scan.Issues.Any(i => i.Fixable && i.Kind is not IssueKind.OldAnimations)).Select(e => e.Directory).ToArray();
+        var fixable = visible.Where(e => e.Scan.Fixable).Select(e => e.Directory).ToArray();
         ImGui.SameLine();
         ImGui.BeginDisabled(fixable.Length is 0 || !ImGui.GetIO().KeyCtrl);
         if (ImGui.Button($"Fix all ({fixable.Length})###FixAll"))
-            _service.FixMaterials(fixable);
+            _service.Fix(fixable);
         ImGui.EndDisabled();
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("Hold Control and click to fix the materials of every mod shown in the list below.\nAnimation packs are left out, fix those one mod at a time and check them in the game.");
+            ImGui.SetTooltip("Hold Control and click to fix the materials of every mod shown in the list below.");
         ImGui.EndDisabled();
 
         ImGui.SameLine();
@@ -143,18 +143,14 @@ public sealed class MainWindow : Window
             return;
         }
 
-        var fixable = issues.Count(i => i.Fixable && i.Kind is not IssueKind.OldAnimations);
+        var fixable = issues.Count(i => i.Fixable);
         var human   = issues.Count(i => !i.Fixable && i.Kind is IssueKind.LegacyHuman);
-        var packs   = issues.Count(i => i.Kind is IssueKind.OldAnimations);
-        var other   = issues.Count - fixable - human - packs;
+        var other   = issues.Count - fixable - human;
         var first   = true;
         Part(fixable, "old material", Warn,
             "Materials tell the game how a surface looks. These were made before Dawntrail and may look wrong now.\n"
           + "The number is how many files are affected, not how bad it looks. Fix converts them, Restore undoes it.");
         Part(human, "old hair or skin material", null, "Made before Dawntrail. These also need new textures, so they can not be fixed here yet.");
-        Part(packs, "old animation pack", issues.Any(i => i.Fixable && i.Kind is IssueKind.OldAnimations) ? Warn : null,
-            "A copy of the animations all jobs share, from an older version of the game. Newer actions may not animate.\n"
-          + "Fix adds what is missing from your game files and keeps the animations of the mod. Restore undoes it.");
         Part(other, "other problem", null, "Files that are missing, damaged or can not be converted. Open the row in the Mod Mender window for details.");
         return;
 

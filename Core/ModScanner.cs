@@ -14,9 +14,6 @@ public enum IssueKind
     /// <summary> Old hair or skin materials. They need new textures too, so they are only reported. </summary>
     LegacyHuman,
 
-    /// <summary> An old copy of the shared animation pack, without the animations the game added later. </summary>
-    OldAnimations,
-
     /// <summary> The file could not be read. </summary>
     Unreadable,
 }
@@ -66,8 +63,6 @@ public static class ModScanner
                 if (Check(mod, file, mtrl, game) is { } issue)
                     issues.Add(issue);
             }
-
-            issues.AddRange(CheckAnimations(mod, game));
         }
         catch (Exception e)
         {
@@ -81,58 +76,6 @@ public static class ModScanner
         => mod.Redirects.Select(r => ModFiles.Normalize(r.RelativePath))
             .Where(p => p.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase);
-
-    private static IEnumerable<Issue> CheckAnimations(ModFiles mod, IGameFiles game)
-    {
-        foreach (var pack in SharedPacks(mod, game))
-        {
-            var file = pack.Key;
-            Issue? issue = null;
-            try
-            {
-                if (game.Read(pack.First()) is not { } original)
-                    continue;
-
-                IReadOnlyList<string> missing;
-                using (var stream = File.OpenRead(mod.FullPath(file)))
-                    missing = AnimationPack.FindMissing(AnimationPack.ReadNames(stream), AnimationPack.ReadNames(new MemoryStream(original)));
-                if (missing.Count > 0)
-                {
-                    var problem = pack.Count() > 1 ? "The mod uses this file for several models." : Problem(File.ReadAllBytes(mod.FullPath(file)), original);
-                    issue = new Issue(IssueKind.OldAnimations, file,
-                        $"This copy of the shared animations lacks {missing.Count} that the game has now, e.g. {string.Join(", ", missing.Take(3))}. Some actions may not animate while it is active."
-                      + (problem is null ? string.Empty : $" It can not be fixed: {problem}"), problem is null);
-                }
-            }
-            catch (Exception e)
-            {
-                issue = new Issue(IssueKind.Unreadable, file, e.Message, false);
-            }
-
-            if (issue is not null)
-                yield return issue;
-        }
-    }
-
-    /// <summary> The game paths of each file that replaces a shared animation pack. Some mods also list paths the game does not have. </summary>
-    internal static IEnumerable<IGrouping<string, string>> SharedPacks(ModFiles mod, IGameFiles game)
-        => mod.Redirects.Where(r => AnimationPack.IsShared(r.GamePath) && game.Exists(r.GamePath))
-            .Select(r => (File: ModFiles.Normalize(r.RelativePath), GamePath: r.GamePath.ToLowerInvariant())).Distinct()
-            .GroupBy(r => r.File, r => r.GamePath, StringComparer.OrdinalIgnoreCase);
-
-    // The only way to be sure is to try it. Few mods have such a file.
-    private static string? Problem(byte[] mod, byte[] original)
-    {
-        try
-        {
-            AnimationMerge.AddMissing(mod, original);
-            return null;
-        }
-        catch (Exception e)
-        {
-            return e.Message;
-        }
-    }
 
     private static Issue? Check(ModFiles mod, string file, MtrlDocument mtrl, IGameFiles game)
     {

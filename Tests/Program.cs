@@ -5,7 +5,7 @@ using BCnEncoder.Encoder;
 using BCnEncoder.Shared;
 using ModMender.Core;
 
-// Usage: Tests <samples|edge|library|vanilla|cycle|packs> <work directory> <samples directory> <mod library> <game sqpack directory> [name part of mods to leave out]
+// Usage: Tests <samples|edge|library|vanilla|cycle> <work directory> <samples directory> <mod library> <game sqpack directory> [name part of mods to leave out]
 // The samples and the library are only read. All changes happen in copies inside of the work directory.
 var failures = 0;
 var work     = Path.Combine(args[1], args[0]);
@@ -21,7 +21,6 @@ switch (args[0])
     case "library": Library(); break;
     case "vanilla": Vanilla(); break;
     case "cycle":   Cycle(); break;
-    case "packs":   Packs(); break;
     default:        throw new ArgumentException(args[0]);
 }
 
@@ -187,32 +186,6 @@ void Edge()
     Directory.CreateDirectory(evil);
     File.WriteAllText(Path.Combine(evil, "meta.json"), """{"FileVersion":4,"DefaultData":{"Files":{"chara/a.mtrl":"..\\leather coat\\x.mtrl"}}}""");
     Check(ModScanner.Scan(evil, game).Issues is [{ Fixable: false, Kind: IssueKind.Unreadable }], "paths outside of the mod are refused");
-
-    // Shared animation packs, built from the list of the current game file.
-    const string pack = "chara/human/c0101/animation/a0001/bt_common/resident/action.pap";
-    var original = game.Read(pack)!;
-    var names    = AnimationPack.ReadNames(new MemoryStream(original));
-    Check(names.Count > 100 && names.Distinct().Count() == names.Count && names.All(n => n.Length > 0), $"the game's shared pack has {names.Count} named animations");
-    Check(ScanPack("same", original) is [], "a current pack is not reported");
-    Check(ScanPack("old", Shorten(original, names.Count - 5)) is [{ Kind: IssueKind.OldAnimations } old] && old.Detail.Contains("lacks 5 "), "a pack without 5 animations is reported");
-    Check(ScanPack("own", Shorten(original, 3)) is [], "a pack that was reduced on purpose is not reported");
-    Check(ScanPack("cut", original[..40]) is [{ Kind: IssueKind.Unreadable }], "a damaged pack is reported as unreadable");
-
-    IReadOnlyList<Issue> ScanPack(string name, byte[] data)
-    {
-        var dir = Path.Combine(work, "pack_" + name);
-        Directory.CreateDirectory(dir);
-        File.WriteAllBytes(Path.Combine(dir, "action.pap"), data);
-        File.WriteAllText(Path.Combine(dir, "meta.json"), """{"FileVersion":4,"DefaultData":{"Files":{"chara/human/chara/human/c0101/resident/action.pap":"action.pap","PACK":"action.pap"}}}""".Replace("PACK", pack));
-        return ModScanner.Scan(dir, game).Issues;
-    }
-
-    static byte[] Shorten(byte[] data, int count)
-    {
-        var ret = data.ToArray();
-        BinaryPrimitives.WriteInt16LittleEndian(ret.AsSpan(8), (short)count);
-        return ret;
-    }
 }
 
 // Fix and restore a copy of every outdated mod of the library. Very large mods are left out to save time.
@@ -232,55 +205,11 @@ void Cycle()
         CopyDirectory(source, mod);
         var before  = Snapshot(mod);
         var fixable = ModScanner.Scan(mod, game).Issues.Count(i => i.Fixable);
-        var packs   = ModScanner.Scan(mod, game).Issues.Count(i => i.Fixable && i.Kind is IssueKind.OldAnimations);
-        var report  = ModFixer.Fix(mod, Path.Combine(work, "backups"), game, true);
+        var report  = ModFixer.Fix(mod, Path.Combine(work, "backups"), game);
         var files   = new ModFiles(mod);
         var index   = files.Redirects.Where(r => r.GamePath.EndsWith("_id.tex")).All(r => File.Exists(files.FullPath(r.RelativePath)));
-        Check(report.Materials + packs == fixable && index && !ModScanner.Scan(mod, game).Fixable, $"{name} ({size} MB): fixed {report.Materials} materials, added {report.IndexTextures} textures and {report.Animations} animations in {packs} packs");
+        Check(report.Materials == fixable && index && !ModScanner.Scan(mod, game).Fixable, $"{name} ({size} MB): fixed {report.Materials} materials, added {report.IndexTextures} textures");
         Check(ModFixer.Restore(mod, Path.Combine(work, "backups")).Skipped.Count is 0 && Same(before, Snapshot(mod)), $"{name}: restored byte for byte");
-    }
-}
-
-// Complete a copy of each old animation pack and leave it in the work directory, for a comparison with other tools.
-void Packs()
-{
-    var number = 0;
-    foreach (var source in Mods())
-    {
-        ModFiles mod;
-        try { mod = new ModFiles(source); }
-        catch (Exception) { continue; }
-
-        foreach (var pack in ModScanner.SharedPacks(mod, game))
-        {
-            var name = $"{Path.GetFileName(source)}: {pack.Key}";
-            if (game.Read(pack.First()) is not { } original || !File.Exists(mod.FullPath(pack.Key)))
-                continue;
-
-            var data    = File.ReadAllBytes(mod.FullPath(pack.Key));
-            var before  = AnimationPack.ReadNames(new MemoryStream(data));
-            var missing = AnimationPack.ReadNames(new MemoryStream(original)).Except(before).ToArray();
-            var (result, added) = AnimationMerge.AddMissing(data, original);
-            var after = AnimationPack.ReadNames(new MemoryStream(result));
-            Check(added.SequenceEqual(missing) && after.SequenceEqual(before.Concat(missing)), $"{name}: {before.Count} + {added.Count}");
-            Check(ReferenceEquals(AnimationMerge.AddMissing(result, original).Data, result), "       completing it again changes nothing");
-            File.WriteAllBytes(Path.Combine(work, $"{number}.old.pap"), data);
-            File.WriteAllBytes(Path.Combine(work, $"{number++}.new.pap"), result);
-
-            // Damage anywhere must end in a clean error or in a file that passed the check, never in a crash.
-            var random = new Random(number);
-            var refused = 0;
-            for (var i = 0; i < 12; ++i)
-            {
-                var broken = i % 3 is 0 ? data[..random.Next(data.Length)] : data.ToArray();
-                for (var k = 0; i % 3 is not 0 && k < 4; ++k)
-                    broken[random.Next(broken.Length)] ^= (byte)random.Next(1, 256);
-                try { AnimationMerge.AddMissing(broken, original); }
-                catch (Exception e) when (e is InvalidDataException or EndOfStreamException) { ++refused; }
-            }
-
-            Console.WriteLine($"         {refused} of 12 damaged copies refused");
-        }
     }
 }
 

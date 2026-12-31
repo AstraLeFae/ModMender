@@ -53,16 +53,12 @@ public sealed class MenderService(IDataManager data, IFramework framework, IPlug
         });
 
     public void Fix(string directory)
-        => Fix([directory], true);
+        => Fix([directory]);
 
-    /// <summary> Fix the materials of many mods. A bad animation file affects every action, so those are only fixed one mod at a time. </summary>
-    public void FixMaterials(string[] directories)
-        => Fix(directories, false);
-
-    private void Fix(string[] directories, bool withAnimations)
+    public void Fix(string[] directories)
         => Run("fix the mod", (root, mods) =>
         {
-            int materials = 0, animations = 0, failed = 0;
+            int materials = 0, failed = 0;
             Total = directories.Length;
             Done  = 0;
             foreach (var directory in directories)
@@ -70,10 +66,9 @@ public sealed class MenderService(IDataManager data, IFramework framework, IPlug
                 _cancel.Token.ThrowIfCancellationRequested();
                 try
                 {
-                    var report = ModFixer.Fix(Path.Combine(root, directory), backupRoot, this, withAnimations);
-                    materials  += report.Materials;
-                    animations += report.Animations;
-                    log.Information($"Fixed {report.Materials} materials in {directory}, added {report.IndexTextures} index textures and {report.Animations} animations, skipped {report.Skipped.Count}.");
+                    var report = ModFixer.Fix(Path.Combine(root, directory), backupRoot, this);
+                    materials += report.Materials;
+                    log.Information($"Fixed {report.Materials} materials in {directory}, added {report.IndexTextures} index textures, skipped {report.Skipped.Count}.");
                     if (report.Changed)
                         Reload(directory);
                 }
@@ -87,8 +82,7 @@ public sealed class MenderService(IDataManager data, IFramework framework, IPlug
                 ++Done;
             }
 
-            return $"Fixed {materials} materials"
-              + (animations > 0 ? $" and added {animations} animations" : string.Empty) + $" in {directories.Length - failed} mods."
+            return $"Fixed {materials} materials in {directories.Length - failed} mods."
               + (failed > 0 ? $" {failed} mods failed and were left unchanged, see /xllog." : string.Empty);
         });
 
