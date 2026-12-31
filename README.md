@@ -36,7 +36,7 @@ Only the public IPC is used: a line in the panel of each affected mod (`PostEnab
 
 ## Status
 
-This is a prototype. The fixes for gear and weapon materials were tested on copies of real mods, and a few of them in the game. The code and the documentation were written by an AI assistant (Claude). The idea, the direction and the tests in the game came from a player who is not a programmer.
+This is a prototype. The fixes for gear and weapon materials were tested on copies of real mods, and a few of them in the game. The code was written with the help of an AI assistant (Claude).
 
 The `main` branch only repairs materials. The `animations` branch also completes old copies of the shared animation pack.
 
